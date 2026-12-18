@@ -38,6 +38,12 @@ cp "$FAIR" "$ROOT/patched"
 kernelforge_fix_bore_protect_slice "$ROOT" >/dev/null
 cmp -s "$FAIR" "$ROOT/patched" || { echo 'ERROR: source patch not idempotent.'; exit 1; }
 
+# The BORE patch has used both uint and unsigned int declaration forms.
+cp "$ROOT/original" "$FAIR"
+sed -i 's/__read_mostly uint sysctl_sched_base_slice/__read_mostly unsigned int sysctl_sched_base_slice/' "$FAIR"
+kernelforge_fix_bore_protect_slice "$ROOT" >/dev/null
+grep -q 'u64 slice = sysctl_sched_base_slice' "$FAIR" || exit 1
+
 # Unknown upstream changes must fail closed without rewriting the source.
 cp "$ROOT/original" "$FAIR"
 sed -i 's/__read_mostly uint sysctl_sched_base_slice/unsigned int sysctl_sched_base_slice/' "$FAIR"

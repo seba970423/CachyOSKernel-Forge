@@ -42,7 +42,7 @@ kernelforge_fix_bore_protect_slice() {
         return 0
     fi
     if (( functions != 1 || hits != 1 || guarded != 0 )) ||
-       ! grep -Eq '^__read_mostly uint sysctl_sched_base_slice[[:space:]]*=' "$fair"; then
+       ! grep -Eq '^__read_mostly (uint|unsigned int)[[:space:]]+sysctl_sched_base_slice[[:space:]]*=' "$fair"; then
         printf 'ERROR: Unrecognized BORE scheduler source mismatch; refusing to rewrite %s\n' "$fair" >&2
         return 1
     fi
