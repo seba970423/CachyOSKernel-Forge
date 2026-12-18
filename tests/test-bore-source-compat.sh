@@ -38,6 +38,26 @@ cp "$FAIR" "$ROOT/patched"
 kernelforge_fix_bore_protect_slice "$ROOT" >/dev/null
 cmp -s "$FAIR" "$ROOT/patched" || { echo 'ERROR: source patch not idempotent.'; exit 1; }
 
+# A normalized-slice fallback under the non-BORE branch is already safe.
+awk '
+    /^static inline void update_protect_slice\(/ { inside=1 }
+    inside && /^[[:space:]]*u64 slice = normalized_sysctl_sched_base_slice;[[:space:]]*$/ {
+        print "#ifdef CONFIG_SCHED_BORE"
+        print "\tu64 slice = sysctl_sched_base_slice;"
+        print "#else /* CONFIG_SCHED_BORE */"
+        print
+        print "#endif /* CONFIG_SCHED_BORE */"
+        changed++
+        next
+    }
+    inside && /^[[:space:]]*\}/ { inside=0 }
+    { print }
+    END { if (changed != 1) exit 42 }
+' "$ROOT/original" >"$FAIR"
+cp "$FAIR" "$ROOT/conditional"
+kernelforge_fix_bore_protect_slice "$ROOT" >/dev/null
+cmp -s "$FAIR" "$ROOT/conditional" || { echo 'ERROR: already guarded source was modified.'; exit 1; }
+
 # The BORE patch has used both uint and unsigned int declaration forms.
 cp "$ROOT/original" "$FAIR"
 sed -i 's/__read_mostly uint sysctl_sched_base_slice/__read_mostly unsigned int sysctl_sched_base_slice/' "$FAIR"
