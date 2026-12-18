@@ -26,23 +26,59 @@ kernelforge_fix_bore_protect_slice() {
     fi
 
     # Count the exact failing statement inside update_protect_slice only.
-    # If upstream changed the implementation, do not guess at a replacement.
+    # A normalized slice in the non-BORE side of a BORE conditional is safe.
     analysis="$(awk '
         /^static inline void update_protect_slice\(/ { inside=1; functions++ }
-        inside && /^[[:space:]]*#(if|elif).*CONFIG_SCHED_BORE/ { guarded++ }
-        inside && /^[[:space:]]*u64 slice = normalized_sysctl_sched_base_slice;[[:space:]]*$/ { hits++ }
-        inside && /^[[:space:]]*\}/ { inside=0 }
-        END { printf "%d %d %d", functions, hits, guarded }
+        inside && /^[[:space:]]*#ifdef[[:space:]]+CONFIG_SCHED_BORE([[:space:]]|$)/ {
+            bore_ifs++
+            bore_branch=1
+            next
+        }
+        inside && bore_branch && /^[[:space:]]*#else([[:space:]]|$)/ {
+            bore_elses++
+            bore_else=1
+            next
+        }
+        inside && bore_branch && /^[[:space:]]*#endif([[:space:]]|$)/ {
+            bore_ends++
+            bore_branch=0
+            bore_else=0
+            next
+        }
+        inside && /^[[:space:]]*u64 slice = normalized_sysctl_sched_base_slice;[[:space:]]*$/ {
+            hits++
+            if (bore_branch && bore_else)
+                safe_hits++
+        }
+        inside && bore_branch && !bore_else &&
+            /^[[:space:]]*u64 slice = sysctl_sched_base_slice;[[:space:]]*$/ { bore_slices++ }
+        inside && /^[[:space:]]*\}/ { inside=0; bore_branch=0; bore_else=0 }
+        END {
+            printf "%d %d %d %d %d %d %d", functions, hits, bore_ifs,
+                bore_elses, bore_ends, bore_slices, safe_hits
+        }
     ' "$fair")" || return 1
-    local functions hits guarded
-    read -r functions hits guarded <<<"$analysis"
+    local functions hits bore_ifs bore_elses bore_ends bore_slices safe_hits
+    read -r functions hits bore_ifs bore_elses bore_ends bore_slices safe_hits <<<"$analysis"
 
     if (( hits == 0 )); then
         printf '==> BORE scheduler source check passed; no compatibility edit needed.\n'
         return 0
     fi
-    if (( functions != 1 || hits != 1 || guarded != 0 )) ||
-       ! grep -Eq '^__read_mostly (uint|unsigned int)[[:space:]]+sysctl_sched_base_slice[[:space:]]*=' "$fair"; then
+    if (( functions != 1 || hits != 1 )); then
+        printf 'ERROR: Unrecognized BORE scheduler source mismatch; refusing to rewrite %s\n' "$fair" >&2
+        return 1
+    fi
+    if (( bore_ifs || bore_elses || bore_ends || bore_slices )); then
+        if (( bore_ifs == 1 && bore_elses == 1 && bore_ends == 1 &&
+              bore_slices == 1 && safe_hits == 1 )); then
+            printf '==> BORE scheduler source check passed; non-BORE fallback is correctly guarded.\n'
+            return 0
+        fi
+        printf 'ERROR: Unrecognized BORE scheduler source mismatch; refusing to rewrite %s\n' "$fair" >&2
+        return 1
+    fi
+    if ! grep -Eq '^__read_mostly (uint|unsigned int)[[:space:]]+sysctl_sched_base_slice[[:space:]]*=' "$fair"; then
         printf 'ERROR: Unrecognized BORE scheduler source mismatch; refusing to rewrite %s\n' "$fair" >&2
         return 1
     fi
